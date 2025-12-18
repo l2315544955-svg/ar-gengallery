@@ -5,9 +5,10 @@ import clsx from 'clsx';
 
 interface ModelGeneratorProps {
   onModelGenerated: (url: string) => void;
+  onLoadingChange?: (loading: boolean) => void;
 }
 
-export default function ModelGenerator({ onModelGenerated }: ModelGeneratorProps) {
+export default function ModelGenerator({ onModelGenerated, onLoadingChange }: ModelGeneratorProps) {
   const [activeTab, setActiveTab] = useState<'generate' | 'upload'>('generate');
   const [prompt, setPrompt] = useState('a gold ring with a diamond');
   const [loading, setLoading] = useState(false);
@@ -16,26 +17,118 @@ export default function ModelGenerator({ onModelGenerated }: ModelGeneratorProps
 
   const handleGenerateSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!prompt || loading) return;
+    if (loading) return;
+
+    const cleanedPrompt = (prompt || '').trim();
+    if (!cleanedPrompt) {
+      setError('Please enter a description');
+      if (typeof window !== 'undefined') {
+        window.alert('Please enter a description');
+      }
+      return;
+    }
+
     setLoading(true);
     setError(null);
+    onLoadingChange?.(true);
+
     try {
-      const response = await fetch('/api/generate', {
+      // Step A: Start generation and fetch task_id
+      console.log('Sending prompt:', cleanedPrompt);
+      const startResp = await fetch('/api/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt }),
+        body: JSON.stringify({ prompt: cleanedPrompt }),
       });
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.details || 'Failed to generate model.');
+
+      let startData: any = null;
+      if (!startResp.ok) {
+        try {
+          startData = await startResp.json();
+        } catch {
+          try { startData = await startResp.text(); } catch {}
+        }
+        const message = (startData && (startData.error || startData.message || startData.details)) || 'Failed to start generation.';
+        throw new Error(message);
       }
-      const { modelUrl } = await response.json();
-      onModelGenerated(modelUrl);
+
+      try {
+        startData = await startResp.json();
+      } catch {
+        throw new Error('Invalid response from /api/generate');
+      }
+
+      const taskId: string | undefined = startData?.data?.task_id || startData?.task_id;
+      if (!taskId) {
+        console.warn('Unexpected /api/generate response:', startData);
+        throw new Error('No task_id returned from generation API');
+      }
+
+      // Step B: Polling loop for status
+      const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      let attempt = 0;
+      const maxAttempts = 120; // ~4 minutes at 2s interval
+
+      while (true) {
+        attempt += 1;
+        await delay(2000);
+
+        const statusResp = await fetch(`/api/check-task?id=${encodeURIComponent(taskId)}`);
+        let statusData: any = null;
+        try {
+          statusData = await statusResp.json();
+        } catch {
+          // if cannot parse JSON, break with error
+          const txt = await statusResp.text().catch(() => '');
+          throw new Error(txt || 'Failed to parse status response');
+        }
+
+        // Compatible with both { code, data: {...} } and flat response
+        const status = statusData?.data?.status || statusData?.status;
+
+        if (status === 'queued' || status === 'running') {
+          // Update button text via loading state; UI shows 'Generating...'
+          continue;
+        }
+
+        if (status === 'success') {
+          // Try multiple possible locations for the model URL
+          const url =
+            statusData?.data?.output?.model ||
+            statusData?.data?.output?.pbr_model ||
+            statusData?.data?.result?.model?.url ||
+            statusData?.data?.result?.pbr_model?.url ||
+            statusData?.output?.model ||
+            statusData?.output?.pbr_model ||
+            statusData?.result?.model?.url ||
+            statusData?.result?.pbr_model?.url ||
+            '';
+
+          if (!url) {
+            console.warn('Success without model URL. Full payload:', statusData);
+            throw new Error('Generation succeeded but no model URL returned');
+          }
+
+          onModelGenerated(url);
+          break;
+        }
+
+        if (status === 'failed' || status === 'cancelled' || status === 'canceled' || status === 'error') {
+          const msg = statusData?.data?.message || statusData?.message || 'Generation failed';
+          throw new Error(msg);
+        }
+
+        // Safety stop
+        if (attempt >= maxAttempts) {
+          throw new Error('Generation timed out. Please try again later.');
+        }
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'An unknown error occurred.';
       setError(`Generation failed: ${msg}`);
     } finally {
       setLoading(false);
+      onLoadingChange?.(false);
     }
   };
 
@@ -110,11 +203,11 @@ export default function ModelGenerator({ onModelGenerated }: ModelGeneratorProps
         {/* Action Button */}
         <button 
           onClick={handleActionButtonClick}
-          disabled={loading}
+          disabled={loading || (activeTab === 'generate' && !prompt.trim())}
           className='w-24 h-10 flex items-center justify-center rounded-xl font-bold text-black bg-amber-500 hover:bg-amber-400 disabled:bg-gray-600 disabled:cursor-not-allowed transition-colors'
         >
           {loading ? (
-            <div className='w-5 h-5 border-2 border-black/50 border-t-black rounded-full animate-spin' />
+            'Generating...'
           ) : activeTab === 'generate' ? (
             'Generate'
           ) : (

@@ -28,3 +28,4 @@ CanvasSnapshotter.displayName = 'CanvasSnapshotter';
 
 export default CanvasSnapshotter;
 
+

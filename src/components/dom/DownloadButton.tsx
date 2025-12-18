@@ -10,15 +10,20 @@ interface DownloadButtonProps {
 export default function DownloadButton({ modelUrl }: DownloadButtonProps) {
   const [isDownloading, setIsDownloading] = useState(false)
 
+
+
   const handleDownload = async () => {
     if (!modelUrl || isDownloading) return
 
     setIsDownloading(true)
     try {
       // Determine the correct URL to fetch from. Use proxy only for remote URLs.
+      // 防止重复代理：若已是 /api/proxy? 开头则直接使用；否则仅对 http/https 包装一次代理
       const fetchUrl = modelUrl.startsWith('blob:')
         ? modelUrl
-        : `/api/proxy?url=${encodeURIComponent(modelUrl)}`
+        : (modelUrl.startsWith('/api/proxy?')
+            ? modelUrl
+            : `/api/proxy?url=${encodeURIComponent(modelUrl)}`)
 
       const response = await fetch(fetchUrl)
       if (!response.ok) {

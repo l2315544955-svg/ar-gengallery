@@ -54,3 +54,4 @@ export async function analyzeDesign(imageBase64: string) {
   }
 }
 
+

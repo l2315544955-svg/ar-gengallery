@@ -1,6 +1,7 @@
 'use client';
 
 import { Canvas, useFrame } from '@react-three/fiber';
+import CyberpunkParticles from '../../../components/canvas/CyberpunkParticles';
 import { OrbitControls, Html, useGLTF } from '@react-three/drei';
 import { ARButton, XR } from '@react-three/xr';
 import { useHandGestures } from '@/hooks/useHandGestures';
@@ -99,6 +100,7 @@ const Scene = ({ modelUrl }: { modelUrl: string | null }) => {
       <ARButton />
       <Canvas>
         <XR>
+          <CyberpunkParticles />
           <ambientLight intensity={1.5} />
           <pointLight position={[10, 10, 10]} />
           <GestureController modelUrl={modelUrl} />
